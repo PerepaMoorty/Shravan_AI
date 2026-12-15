@@ -16,11 +16,21 @@ transient that's often the most discriminative signal for detection.
 high end wide enough to preserve the impact spike. See
 test_filtering.py's impact-preservation test for the actual empirical
 justification, not just the literature citation.
+
+`zero_phase=False` applies the same design once, forward only, as a
+streaming device would. It exists for the causal-filter check: the
+zero-phase version uses future samples, so offline lead times could be
+optimistic. Forward-only filtering adds a frequency-dependent delay, so
+the labelled onset/impact frames are left as they are on purpose: the
+delay is part of what a live system would experience. The filter state is
+initialised to steady state at the first sample, as on a device that has
+been running continuously; starting from rest would turn gravity into a
+step and add a seconds-long start-up transient to every trial.
 """
 from __future__ import annotations
 
 import pandas as pd
-from scipy.signal import butter, filtfilt
+from scipy.signal import butter, filtfilt, lfilter, lfilter_zi
 
 
 def apply_bandpass_filter(
@@ -30,10 +40,12 @@ def apply_bandpass_filter(
     low_hz: float = 0.5,
     high_hz: float = 20.0,
     order: int = 4,
+    zero_phase: bool = True,
 ) -> pd.DataFrame:
-    """Apply a zero-phase Butterworth band-pass filter to the given
-    columns of `signal`. Columns not listed are passed through
-    unchanged. Returns a new DataFrame; does not mutate the input.
+    """Apply a Butterworth band-pass filter to the given columns of
+    `signal`: zero-phase (`filtfilt`) by default, or forward-only
+    (`lfilter`) with `zero_phase=False`. Columns not listed are passed
+    through unchanged. Returns a new DataFrame; does not mutate the input.
     """
     nyquist = sample_rate_hz / 2.0
     if high_hz >= nyquist:
@@ -45,8 +57,10 @@ def apply_bandpass_filter(
 
     b, a = butter(order, [low_hz / nyquist, high_hz / nyquist], btype="band")
 
+    zi = lfilter_zi(b, a)
     out = signal.copy()
     for col in columns:
-        out[col] = filtfilt(b, a, signal[col].to_numpy())
+        x = signal[col].to_numpy()
+        out[col] = filtfilt(b, a, x) if zero_phase else lfilter(b, a, x, zi=zi * x[0])[0]
 
     return out

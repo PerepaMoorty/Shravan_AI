@@ -124,3 +124,17 @@ def test_does_not_mutate_input():
     _ = apply_bandpass_filter(signal, columns=["value"], sample_rate_hz=SAMPLE_RATE_HZ)
 
     pd.testing.assert_frame_equal(signal, original)
+
+
+def test_forward_only_filter_does_not_use_future_samples():
+    # A spike at sample 300 must not change any output before it when
+    # zero_phase=False, while the zero-phase filter does smear it backwards.
+    rate = 100.0
+    rng = np.random.default_rng(0)
+    base = pd.DataFrame({"x": rng.normal(size=600)})
+    spiked = base.copy()
+    spiked.loc[300, "x"] += 50.0
+    causal = [apply_bandpass_filter(s, ["x"], rate, zero_phase=False)["x"].to_numpy() for s in (base, spiked)]
+    zero_phase = [apply_bandpass_filter(s, ["x"], rate)["x"].to_numpy() for s in (base, spiked)]
+    assert np.allclose(causal[0][:300], causal[1][:300])
+    assert not np.allclose(zero_phase[0][:300], zero_phase[1][:300])

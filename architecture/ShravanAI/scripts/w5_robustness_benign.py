@@ -104,7 +104,7 @@ def run_pass(trials, model, thr, cfg, fn=None, level=None, seed=0, pass_id=0):
         p = np.array([d["proba_pre_impact"] for d in predict_windows_batch(model, wins)])
         store[row.group].append(TrialPredictions((row.subject_id, row.activity_code, row.trial_id),
                                                  row.subject_id, starts, p, impact))
-    return {g: summarize(t, thr, cfg.window_length_samples) for g, t in store.items() if t}
+    return {g: summarize(t, thr) for g, t in store.items() if t}
 
 
 def metric(s: dict) -> tuple[float, int, int]:

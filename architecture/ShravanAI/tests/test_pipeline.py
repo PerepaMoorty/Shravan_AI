@@ -216,7 +216,7 @@ def test_steps_run_in_the_frozen_order(monkeypatch):
         call_order.append("align")
         return signal
 
-    def _spy_apply_bandpass(signal, columns, sample_rate_hz, low_hz, high_hz, order):
+    def _spy_apply_bandpass(signal, columns, sample_rate_hz, low_hz, high_hz, order, zero_phase=True):
         call_order.append("filter")
         return signal
 

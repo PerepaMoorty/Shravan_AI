@@ -7,10 +7,18 @@ the Unity export (`scripts/export_prediction_to_unity.py`) and the
 threshold-selection / evaluation scripts can't drift apart.
 
 Firing rule: the alarm fires at the FIRST window (by `start_frame`) whose
-`proba_pre_impact` is >= the threshold. For a fall trial only windows with
-`start_frame < impact_frame` are eligible (a post-impact flag is not an
-advance warning). For an ADL trial (no impact frame) any firing counts,
-and is a false alarm.
+`proba_pre_impact` is >= the threshold. A streaming system can only score
+a window once all of it has arrived, so the alarm is raised at the
+window's END, `start_frame + window_length_frames` (the "alarm frame"),
+and lead time is measured from there. For a fall trial only windows that
+end at or before the impact are eligible (`alarm frame <= impact_frame`),
+the same boundary `prediction.labelers.onset_impact_label` uses for
+`pre_impact`. For an ADL trial (no impact frame) any firing counts, and is
+a false alarm.
+
+Before Dec 2026 the rule used `start_frame` for both eligibility and lead
+time. That made every lead time one window length (1.0 s) longer than a
+live device could achieve; see scripts/alarm_rule_sensitivity.py.
 
 This is deliberately a probability threshold, not the model's raw argmax
 label: raw argmax (implicit threshold ~0.34) fires a false alarm on
@@ -26,6 +34,9 @@ import numpy as np
 import pandas as pd
 
 from prediction.lead_time import summarize_lead_times
+from prediction.windowing import PredictionWindowingConfig
+
+DEFAULT_WINDOW_LENGTH_FRAMES = PredictionWindowingConfig().window_length_samples
 
 
 def first_pre_impact_event(
@@ -33,24 +44,25 @@ def first_pre_impact_event(
     impact_frame: Optional[int],
     target_rate_hz: float,
     pre_impact_threshold: float,
+    window_length_frames: int = DEFAULT_WINDOW_LENGTH_FRAMES,
 ) -> list[tuple[int, float, str, float]]:
     """First eligible window whose `proba_pre_impact` clears
     `pre_impact_threshold`, as a one-element list of
-    `(frame_idx, timestamp_s, "pre_impact_predicted", confidence)`.
+    `(alarm_frame, timestamp_s, "pre_impact_predicted", confidence)`.
     Empty list if the alarm never fires.
 
     `predictions_df` needs `start_frame` and `proba_pre_impact` columns.
-    `timestamp_s` uses `start_frame` (not the window's end) so it is the
-    true first-warning moment.
+    `alarm_frame` is the window's end (`start_frame + window_length_frames`),
+    the first moment a live system could raise the alarm.
     """
     eligible = predictions_df[predictions_df["proba_pre_impact"] >= pre_impact_threshold]
     if impact_frame is not None:
-        eligible = eligible[eligible["start_frame"] < impact_frame]
+        eligible = eligible[eligible["start_frame"] + window_length_frames <= impact_frame]
     if len(eligible) == 0:
         return []
 
     first = eligible.sort_values("start_frame").iloc[0]
-    frame_idx = int(first["start_frame"])
+    frame_idx = int(first["start_frame"]) + window_length_frames
     timestamp_s = frame_idx / target_rate_hz
     return [(frame_idx, timestamp_s, "pre_impact_predicted", float(first["proba_pre_impact"]))]
 
@@ -70,16 +82,18 @@ class TrialPredictions:
         return self.impact_frame is not None
 
 
-def first_fire_frame(trial: TrialPredictions, threshold: float) -> Optional[int]:
+def first_fire_frame(
+    trial: TrialPredictions, threshold: float, window_length_frames: int = DEFAULT_WINDOW_LENGTH_FRAMES
+) -> Optional[int]:
     """Array version of `first_pre_impact_event`'s rule (same semantics,
-    no DataFrame), for fast threshold sweeps. Returns the firing
-    `start_frame`, or None if the alarm never fires."""
+    no DataFrame), for fast threshold sweeps. Returns the alarm frame
+    (the firing window's end), or None if the alarm never fires."""
     mask = trial.proba_pre_impact >= threshold
     if trial.impact_frame is not None:
-        mask &= trial.start_frames < trial.impact_frame
+        mask &= trial.start_frames + window_length_frames <= trial.impact_frame
     if not mask.any():
         return None
-    return int(trial.start_frames[mask].min())
+    return int(trial.start_frames[mask].min()) + window_length_frames
 
 
 @dataclass(frozen=True)
@@ -96,17 +110,21 @@ class EventLevelResult:
 
 
 def evaluate_event_level(
-    trials: Sequence[TrialPredictions], threshold: float, target_rate_hz: float = 100.0
+    trials: Sequence[TrialPredictions],
+    threshold: float,
+    target_rate_hz: float = 100.0,
+    window_length_frames: int = DEFAULT_WINDOW_LENGTH_FRAMES,
 ) -> EventLevelResult:
     """Event-level detection rate, false-alarm rate and lead time at one
-    threshold. Lead time is reported over warned falls only; the
-    detection rate is the separate number for how often a warning
-    happened at all (same convention as `prediction.lead_time`)."""
+    threshold. Lead time (impact frame minus alarm frame) is reported
+    over warned falls only; the detection rate is the separate number
+    for how often a warning happened at all (same convention as
+    `prediction.lead_time`)."""
     lead_times: list[Optional[float]] = []
     n_adl, n_adl_fired = 0, 0
 
     for trial in trials:
-        fired = first_fire_frame(trial, threshold)
+        fired = first_fire_frame(trial, threshold, window_length_frames)
         if trial.is_fall:
             lead_times.append(
                 None if fired is None
@@ -138,9 +156,12 @@ def evaluate_event_level(
 
 
 def sweep_thresholds(
-    trials: Sequence[TrialPredictions], thresholds: Sequence[float], target_rate_hz: float = 100.0
+    trials: Sequence[TrialPredictions],
+    thresholds: Sequence[float],
+    target_rate_hz: float = 100.0,
+    window_length_frames: int = DEFAULT_WINDOW_LENGTH_FRAMES,
 ) -> list[EventLevelResult]:
-    return [evaluate_event_level(trials, t, target_rate_hz) for t in thresholds]
+    return [evaluate_event_level(trials, t, target_rate_hz, window_length_frames) for t in thresholds]
 
 
 # --- Operating-point selection (used on validation data only) ---

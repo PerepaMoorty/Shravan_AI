@@ -6,6 +6,7 @@ scripts-are-thin convention.
 
 Usage:
     python scripts/harmonize_dataset.py --dataset kfall
+    python scripts/harmonize_dataset.py --dataset kfall --causal-filter --output-root data/harmonized_causal
 """
 import argparse
 from pathlib import Path
@@ -20,6 +21,10 @@ REPO_ROOT = Path(__file__).parent.parent
 def main() -> None:
     parser = argparse.ArgumentParser(description="Harmonize a dataset end-to-end.")
     parser.add_argument("--dataset", required=True, choices=["kfall", "sisfall"])
+    parser.add_argument("--causal-filter", action="store_true",
+                        help="forward-only band-pass instead of zero-phase (causal-filter check)")
+    parser.add_argument("--output-root", default=None,
+                        help="write here instead of the configured harmonized root (use with --causal-filter)")
     args = parser.parse_args()
 
     cfg = load_config(REPO_ROOT / "configs" / "datasets" / f"{args.dataset}.yaml")
@@ -30,8 +35,9 @@ def main() -> None:
     # to null/None. Resolving `REPO_ROOT / None` would crash, so only
     # resolve it when a real path is actually configured.
     label_root = REPO_ROOT / cfg.dataset.label_root if cfg.dataset.label_root else None
-    harmonized_root = REPO_ROOT / cfg.paths.harmonized
-    quarantine_root = harmonized_root.parent / "_quarantine"
+    harmonized_root = Path(args.output_root) if args.output_root else REPO_ROOT / cfg.paths.harmonized
+    # keep an alternative run's quarantine next to its own output, not in the shared data/_quarantine
+    quarantine_root = harmonized_root / "_quarantine" if args.output_root else harmonized_root.parent / "_quarantine"
     manifest_path = harmonized_root / "manifest.parquet"
 
     summary = run_harmonization(
@@ -40,7 +46,7 @@ def main() -> None:
         label_root=label_root,
         harmonized_root=harmonized_root,
         quarantine_root=quarantine_root,
-        harmonization_config=HarmonizationConfig(),
+        harmonization_config=HarmonizationConfig(zero_phase_filter=not args.causal_filter),
         manifest_path=manifest_path,
     )
 
