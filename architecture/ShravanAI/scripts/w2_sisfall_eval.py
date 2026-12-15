@@ -14,6 +14,9 @@ Groups reported, per model:
 SisFall has no onset/impact labels, so for fall trials the impact frame is a
 STAND-IN: the argmax of the acceleration magnitude of the harmonized
 (band-passed, 0.5-20 Hz) signal. Lead times are therefore approximate.
+Warnings and lead times follow prediction.events: the alarm is raised at the
+end of the first window that clears the threshold, and only windows that end
+at or before the impact count as warnings.
 
 Run from architecture/ShravanAI (manifest paths are repo-relative):
     python scripts/w2_sisfall_eval.py --limit 5          # smoke test
@@ -72,7 +75,7 @@ def group_of(subject_id: str, label: str) -> str:
     return f"{age}_{'adl' if label == 'adl' else 'fall'}"
 
 
-def summarize(trials: list[TrialPredictions], thr: float, window_len: int) -> dict:
+def summarize(trials: list[TrialPredictions], thr: float) -> dict:
     r = evaluate_event_level(trials, thr, RATE_HZ)
     out = {"threshold": thr}
     if trials and trials[0].is_fall:
@@ -80,10 +83,6 @@ def summarize(trials: list[TrialPredictions], thr: float, window_len: int) -> di
         out.update(n=r.n_fall_trials, warned=r.n_fall_warned,
                    warning_rate=r.detection_rate, wilson95=ci,
                    mean_lead_ms=r.mean_lead_time_ms, median_lead_ms=r.median_lead_time_ms)
-        # Sensitivity: how many alarms had their whole window end before the impact?
-        fired = [(first_fire_frame(t, thr), t.impact_frame) for t in trials]
-        fired = [(f, imp) for f, imp in fired if f is not None]
-        out["warned_with_window_end_before_impact"] = sum(f + window_len <= imp for f, imp in fired)
     else:
         ci = wilson_interval(r.n_adl_false_alarm, r.n_adl_trials)
         out.update(n=r.n_adl_trials, false_alarms=r.n_adl_false_alarm,
@@ -124,7 +123,6 @@ def main() -> None:
     print({k: v[1] for k, v in models.items()}, "\n")
 
     cfg = PredictionWindowingConfig()
-    window_len = cfg.window_length_samples
     store = {m: {g: [] for g in GROUPS} for m in models}
     rows = []
 
@@ -149,7 +147,7 @@ def main() -> None:
 
     results = {}
     for name, (_, thr) in models.items():
-        results[name] = {g: summarize(store[name][g], thr, window_len)
+        results[name] = {g: summarize(store[name][g], thr)
                          for g in GROUPS if store[name][g]}
     # threshold sweep of the false-alarm rate (production model): is the gap threshold-independent?
     sweep = {g: {str(t): evaluate_event_level(store["production"][g], t, RATE_HZ).false_alarm_rate
@@ -166,7 +164,7 @@ def main() -> None:
                 print(f"{g:13s} n={s['n']:5d}  false alarms {s['false_alarms']:4d} = {s['false_alarm_rate']:.1%}  [{lo:.1%}, {hi:.1%}]")
             else:
                 print(f"{g:13s} n={s['n']:5d}  warned {s['warned']:4d} = {s['warning_rate']:.1%}  [{lo:.1%}, {hi:.1%}]  "
-                      f"mean lead {s['mean_lead_ms']:.0f} ms (window-end-before-impact: {s['warned_with_window_end_before_impact']})")
+                      f"mean lead {s['mean_lead_ms']:.0f} ms")
     print("\nFalse-alarm rate vs threshold (production model):")
     for g, d in sweep.items():
         print(f"  {g:12s}", "  ".join(f"{t}:{v:.1%}" for t, v in d.items()))

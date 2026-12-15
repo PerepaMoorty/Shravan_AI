@@ -7,7 +7,7 @@
    elderly-minus-young difference.
 
 2. Activity-matched comparison. The two groups do not perform the same mix of
-   activities (e.g. D17 is 64% of elderly trials but ~39% of young ones), so
+   activities (e.g. D17, car entry, is the most alarm-prone activity), so
    part of the false-alarm gap could be activity mix, not age. The difference
    is recomputed (a) on activities both groups did, with each activity weighted
    equally, and (b) with every activity weighted by the ELDERLY activity mix,

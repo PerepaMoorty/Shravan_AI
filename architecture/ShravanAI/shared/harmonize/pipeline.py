@@ -45,6 +45,7 @@ class HarmonizationConfig:
     filter_low_hz: float = 0.5
     filter_high_hz: float = 20.0
     filter_order: int = 4
+    zero_phase_filter: bool = True  # False = forward-only, for the causal-filter check
 
 
 def harmonize_trial(
@@ -99,6 +100,7 @@ def harmonize_trial(
         low_hz=config.filter_low_hz,
         high_hz=config.filter_high_hz,
         order=config.filter_order,
+        zero_phase=config.zero_phase_filter,
     )
     filtered = filtered.reset_index(drop=True)
     filtered["tilt_deg"] = tilt_deg
